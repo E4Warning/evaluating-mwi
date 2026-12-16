@@ -3,8 +3,8 @@ message: "If you use this replication package, please cite the article and the d
 title: "Replication package: Evaluating the Mosquito Weather Index"
 abstract: >-
   Analysis pipeline reproducing the figures, tables and models in
-  "Evaluating the Mosquito Weather Index: A simple tool for predicting and
-  communicating mosquito activity".
+  "Evaluating the Mosquito Weather Index as a tool for predicting and
+  communicating vector mosquito activity".
 type: software
 license: GPL-3.0-or-later
 repository-code: "https://github.com/E4Warning/evaluating-mwi"

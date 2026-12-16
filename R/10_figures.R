@@ -213,18 +213,61 @@ mwi_coef_main_plot <- function(models, width = 0.90) {
 }
 
 
+#' Facet-column label for a model's index and seasonal term
+#'
+#' In the MWI-only figures every panel holds MWI models, so the label names
+#' only the seasonal term; in the full grids it names the index as well.
+#'
+#' @param index Index of each row ("MWI" or "FHFT").
+#' @param seasonality "Yes" if the model has a seasonal term, "No" if not.
+#' @param mwi_only TRUE for the MWI-only figures.
+#' @return A factor with the panels in display order.
+seasonal_panel_label <- function(index, seasonality, mwi_only) {
+  sea <- dplyr::if_else(seasonality == "Yes", "with seasonal term",
+                        "without seasonal term")
+  if (mwi_only) {
+    # Capitalised: "Without seasonal term", "With seasonal term".
+    lab <- paste0(toupper(substr(sea, 1, 1)), substring(sea, 2))
+    lev <- c("Without seasonal term", "With seasonal term")
+  } else {
+    lab <- paste0(index, ", ", sea)
+    lev <- paste0(rep(c("MWI", "FHFT"), each = 2), ", ",
+                  c("without seasonal term", "with seasonal term"))
+  }
+  factor(lab, levels = lev)
+}
+
+
+#' Facet-row labeller for the outcomes
+#'
+#' Species names in italics and the pooled total in plain text.
+#'
+#' @return A labeller for the `species` facet variable.
+species_labeller <- function() {
+  ggplot2::as_labeller(
+    c("Ae. albopictus" = "italic('Ae. albopictus')",
+      "Cx. pipiens" = "italic('Cx. pipiens')",
+      "Total" = "'Pooled total'"),
+    default = ggplot2::label_parsed
+  )
+}
+
+
 #' Heatmap of index coefficients across the full model grid
 #'
 #' Tiles every fitted MWI/FHFT specification by likelihood family and model
-#' component, colouring each cell by the signed probability of direction
-#' (`sign(median) * max(P(<0), P(>0))`) so that hue encodes the sign of the
-#' effect and saturation its certainty. An asterisk marks cells whose 90%
-#' credible interval excludes zero. Facet columns are index crossed with
-#' seasonality (MWI, MWI + sea, FHFT, FHFT + sea) and facet rows are species;
-#' cells are annotated with the posterior median coefficient.
+#' component. Each cell is coloured by what its coefficient implies for the
+#' catch: blue if a higher index goes with more mosquitoes caught (a positive
+#' count coefficient, or a negative zero-inflation coefficient, which makes an
+#' empty trap less likely), red if with fewer; dark if the 90% credible
+#' interval excludes zero, pale if it does not. Cells are annotated with the
+#' posterior median coefficient, and the primary specification (MWI, 24-h
+#' daily maximum, ZINB, no seasonal term) is outlined. Facet columns are the
+#' seasonal term (and, in the full grid, the index); facet rows are species.
 #'
 #' @param index_coef_summary A tibble as returned by [summarize_index_coef()],
 #'   row-bound across the grid.
+#' @param mwi_only If TRUE, keep only the MWI models (the main-text figure).
 #' @return A `ggplot` object.
 plot_index_coef_heatmap <- function(index_coef_summary, mwi_only = FALSE) {
   # Read window, statistic, seasonality, family and species off each model's
@@ -234,58 +277,83 @@ plot_index_coef_heatmap <- function(index_coef_summary, mwi_only = FALSE) {
 
   # For the main-text figure keep only the MWI models.
   if (mwi_only) df <- dplyr::filter(df, index == "MWI")
-  # Order of the column panels.
-  sea_levels <- if (mwi_only) c("MWI", "MWI + sea") else
-    c("MWI", "MWI + sea", "FHFT", "FHFT + sea")
 
-  # Labels and orderings for the plot.
+  # The four colour classes: the direction in which the coefficient moves the
+  # catch, crossed with whether its 90% credible interval excludes zero.
+  classes <- c(more_clear = "more mosquitoes caught (CrI excludes 0)",
+               more = "more mosquitoes caught (CrI includes 0)",
+               fewer = "fewer mosquitoes caught (CrI includes 0)",
+               fewer_clear = "fewer mosquitoes caught (CrI excludes 0)")
+  # Dark and pale blue, pale and dark red (ColorBrewer Blues and Reds).
+  fills <- stats::setNames(c("#4292c6", "#c6dbef", "#fcbba1", "#ef3b2c"),
+                           classes)
+
+  # Labels, orderings and classes for the plot.
   df <- df %>%
     dplyr::mutate(
-      # Short name of the model part.
-      component_short = dplyr::if_else(component == "Zero-inflation (logit)", "zi", "count"),
-      # Column label: family and part, in a fixed order.
-      col_lab = paste(family, component_short),
-      col_lab = factor(col_lab,
-                       levels = c("P count", "NB count", "ZINB count", "ZINB zi")),
+      is_zi = component == "Zero-inflation (logit)",
+      # Column label: family and, for ZINB, the model part, in a fixed order.
+      col_lab = dplyr::case_when(
+        family == "P" ~ "Poisson",
+        family == "NB" ~ "Negative\nbinomial",
+        !is_zi ~ "ZINB\ncount",
+        TRUE ~ "ZINB\nzero-infl."
+      ),
+      col_lab = factor(col_lab, levels = c("Poisson", "Negative\nbinomial",
+                                           "ZINB\ncount", "ZINB\nzero-infl.")),
       # Row label: window and daily statistic, in reverse alphabetical order
       # (ggplot draws the first level at the bottom).
       spec = paste0(window, " / ", aggregation),
       spec = factor(spec, levels = rev(sort(unique(spec)))),
       # Order of the species rows.
       species = factor(species, levels = c("Ae. albopictus", "Cx. pipiens", "Total")),
-      # Panel label: the index, with " + sea" for models that have a seasonal
-      # term.
-      index_sea = paste0(index, dplyr::if_else(seasonality == "Yes", " + sea", "")),
-      index_sea = factor(index_sea, levels = sea_levels),
+      # Panel label: the seasonal term (and, in the full grid, the index).
+      panel = seasonal_panel_label(index, seasonality, mwi_only),
+      # TRUE if a higher index goes with more mosquitoes caught: a positive
+      # count coefficient, or a negative zero-inflation coefficient.
+      more = dplyr::if_else(is_zi, estimate < 0, estimate > 0),
       # TRUE if the 90% interval lies wholly above or wholly below zero.
-      excludes_zero = (lower > 0) | (upper < 0)
+      excludes_zero = (lower > 0) | (upper < 0),
+      direction = dplyr::case_when(
+        more & excludes_zero ~ classes[["more_clear"]],
+        more ~ classes[["more"]],
+        excludes_zero ~ classes[["fewer_clear"]],
+        TRUE ~ classes[["fewer"]]
+      ),
+      direction = factor(direction, levels = classes),
+      # The primary specification of the main text (its Figure 1).
+      primary = index == "MWI" & window == "24h" & aggregation == "max" &
+        family == "ZINB" & seasonality == "No"
     )
 
-  # Draw the plot: one tile per model and part, coloured by the signed
-  # probability of direction.
-  ggplot(df, aes(x = col_lab, y = spec, fill = signed_pd)) +
-    geom_tile(color = "white", linewidth = 0.4) +
+  # Draw the plot: one tile per model and part, coloured by its class.
+  ggplot(df, aes(x = col_lab, y = spec, fill = direction)) +
+    geom_tile(color = "white", linewidth = 0.6) +
+    # Outline the primary specification. (Mapping the outline colour, rather
+    # than drawing a layer of the primary cells alone, keeps every panel in
+    # the layer, so the free x scales are not computed from empty panels.)
+    geom_tile(aes(colour = primary), fill = NA, linewidth = 0.9) +
+    scale_colour_manual(values = c(`TRUE` = "black", `FALSE` = NA),
+                        guide = "none") +
     # Print the posterior median, to one decimal, in each tile.
-    geom_text(aes(label = sprintf("%.1f", estimate)), size = 2.6) +
-    # Add an asterisk to the tiles whose interval excludes zero.
-    geom_text(data = dplyr::filter(df, excludes_zero),
-              aes(label = "*"), nudge_x = 0.3, nudge_y = 0.26,
-              size = 5, fontface = "bold") +
-    # Rows of panels are species; columns are the index with and without a
-    # seasonal term.
-    facet_grid(species ~ index_sea, scales = "free_x", space = "free_x") +
-    # Colour scale from red (-1) through grey (0) to blue (+1).
-    scale_fill_gradient2(
-      low = "#d7301f", mid = "grey92", high = "#2c7fb8",
-      midpoint = 0, limits = c(-1, 1),
-      breaks = c(-1, -0.5, 0, 0.5, 1),
-      name = "Signed probability\nof direction"
+    geom_text(aes(label = sprintf("%.1f", estimate)), size = 3.4) +
+    # Rows of panels are species; columns are the seasonal term (and index).
+    facet_grid(species ~ panel, scales = "free_x", space = "free_x",
+               labeller = ggplot2::labeller(species = species_labeller())) +
+    # Legend in two rows: the two "more" classes, then the two "fewer" ones.
+    scale_fill_manual(
+      values = fills,
+      breaks = unname(classes[c("more_clear", "more", "fewer_clear", "fewer")]),
+      drop = FALSE,
+      name = if (mwi_only) "Higher MWI is associated with" else "A higher index is associated with"
     ) +
-    labs(x = "Family / component", y = "Window / aggregation") +
-    theme_bw() +
-    theme(axis.text.x = element_text(angle = 30, hjust = 1),
-          strip.text.y = element_text(face = "italic"),
-          panel.grid = element_blank())
+    guides(fill = guide_legend(nrow = 2, byrow = TRUE)) +
+    labs(x = NULL, y = "Daily window / statistic") +
+    theme_bw(base_size = 12) +
+    theme(panel.grid = element_blank(),
+          axis.ticks = element_blank(),
+          legend.position = "bottom",
+          legend.title.position = "top")
 }
 
 
@@ -314,12 +382,11 @@ plot_delta_elpd_heatmap <- function(delta_df, mwi_only = FALSE, high_k_threshold
   fam_map <- c(negbinomial = "NB",
                zero_inflated_negbinomial = "ZINB",
                poisson = "P")
+  # The family names shown on the x axis.
+  fam_lab <- c(P = "Poisson", NB = "Negative\nbinomial", ZINB = "ZINB")
 
   # For the main-text figure keep only the MWI comparisons.
   if (mwi_only) delta_df <- dplyr::filter(delta_df, index == "MWI")
-  # Order of the column panels.
-  sea_levels <- if (mwi_only) c("MWI", "MWI + sea") else
-    c("MWI", "MWI + sea", "FHFT", "FHFT + sea")
 
   # Labels, orderings and marks for the plot.
   df <- delta_df %>%
@@ -327,6 +394,8 @@ plot_delta_elpd_heatmap <- function(delta_df, mwi_only = FALSE, high_k_threshold
       # Family as its short label, in a fixed order.
       family = dplyr::recode(as.character(family), !!!fam_map),
       family = factor(family, levels = c("P", "NB", "ZINB")),
+      # Family as shown on the x axis.
+      fam_lab = factor(unname(fam_lab[as.character(family)]), levels = unname(fam_lab)),
       # Row label: window and daily statistic.
       spec = paste0(window, " / ", aggregation),
       spec = factor(spec, levels = rev(sort(unique(spec)))),
@@ -336,10 +405,8 @@ plot_delta_elpd_heatmap <- function(delta_df, mwi_only = FALSE, high_k_threshold
                               n_cx = "Cx. pipiens",
                               n_total = "Total"),
       species = factor(species, levels = c("Ae. albopictus", "Cx. pipiens", "Total")),
-      # Panel label: the index, with " + sea" for comparisons made within
-      # seasonal models.
-      index_sea = paste0(index, dplyr::if_else(seasonality == "Yes", " + sea", "")),
-      index_sea = factor(index_sea, levels = sea_levels),
+      # Panel label: the seasonal term (and, in the full grid, the index).
+      panel = seasonal_panel_label(index, seasonality, mwi_only),
       # Interval excludes zero, judged with the standard error clustered by
       # collection period where it is available.
       se_use = dplyr::coalesce(se_diff_cl, se_diff),
@@ -362,7 +429,7 @@ plot_delta_elpd_heatmap <- function(delta_df, mwi_only = FALSE, high_k_threshold
   if (!is.finite(lim) || lim <= 0) lim <- max(abs(df$delta_elpd), na.rm = TRUE)
 
   # Draw the plot: one tile per comparison, coloured by the ELPD difference.
-  ggplot(df, aes(x = family, y = spec, fill = delta_elpd)) +
+  ggplot(df, aes(x = fam_lab, y = spec, fill = delta_elpd)) +
     geom_tile(color = "white", linewidth = 0.4) +
     # Print the difference, rounded to a whole number, in each tile.
     geom_text(aes(label = sprintf("%.0f", delta_elpd)), size = 2.6) +
@@ -375,9 +442,9 @@ plot_delta_elpd_heatmap <- function(delta_df, mwi_only = FALSE, high_k_threshold
     geom_text(data = dplyr::filter(df, unreliable),
               aes(label = "\u2020"), nudge_x = -0.3, nudge_y = 0.26,
               size = 3.2) +
-    # Rows of panels are species; columns are the index with and without a
-    # seasonal term.
-    facet_grid(species ~ index_sea) +
+    # Rows of panels are species; columns are the seasonal term (and index).
+    facet_grid(species ~ panel,
+               labeller = ggplot2::labeller(species = species_labeller())) +
     # Colour scale from red (negative) through grey (zero) to blue (positive),
     # limited to plus or minus `lim`; values beyond the limits get the end
     # colour (oob = squish).
@@ -387,10 +454,9 @@ plot_delta_elpd_heatmap <- function(delta_df, mwi_only = FALSE, high_k_threshold
       oob = scales::squish,
       name = "ΔELPD\n(scale clipped)"
     ) +
-    labs(x = "Family", y = "Window / aggregation") +
+    labs(x = NULL, y = "Daily window / statistic") +
     theme_bw() +
-    theme(strip.text.y = element_text(face = "italic"),
-          panel.grid = element_blank())
+    theme(panel.grid = element_blank())
 }
 
 

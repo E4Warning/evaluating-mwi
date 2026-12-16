@@ -1463,7 +1463,7 @@ list(
     save_ggplot_png(
       plot_index_coef_heatmap(index_coef_summary),
       file.path(figure_dir, "robust_index_coef_heatmap.png"),
-      width = 12, height = 7
+      width = 12, height = 7.6
     ),
     format = "file"
   ),
@@ -1489,7 +1489,7 @@ list(
     save_ggplot_png(
       plot_index_coef_heatmap(index_coef_summary, mwi_only = TRUE),
       file.path(figure_dir, "robust_index_coef_heatmap_mwi.png"),
-      width = 8, height = 7
+      width = 7.5, height = 7.2
     ),
     format = "file"
   ),
