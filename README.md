@@ -6,8 +6,8 @@ Replication package for:
 
 > Michaelakis, A., Balatsos, G., Karras, V., Papachristos, D., Lowe, R.,
 > Bartumeus, F., Lemesios, I., Giannakopoulos, C., Lagouvardos, K. &
-> Palmer, J. R. B. *Evaluating the Mosquito Weather Index: A simple tool for
-> predicting and communicating mosquito activity.*
+> Palmer, J. R. B. *Evaluating the Mosquito Weather Index as a tool for
+> predicting and communicating vector mosquito activity.*
 
 The study evaluates the Mosquito Weather Index (MWI) against adult mosquito
 counts from six BG-Sentinel 2 traps in the municipality of Moschato-Tavros,
